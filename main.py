@@ -34,7 +34,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib.pdfencrypt import StandardEncryption
 
 # Local imports
-import auth  # Import auth module
+import auth
 from database import Base, engine, get_db
 from fastapi.middleware.cors import CORSMiddleware
 from monitor import SmartDetector, MonitorState, monitoring_loop
@@ -92,7 +92,7 @@ class StartRequest(BaseModel):
 
 # Report Schemas
 class GlobalReportRequest(BaseModel):
-    password: str 
+    password: str = "cyberguard" # Default password
 
 # ================= AUTHENTICATION ROUTES =================
 @app.post("/register")
@@ -117,11 +117,17 @@ def read_root():
 
 # ================= GLOBAL REPORT GENERATION =================
 
-def generate_global_monitoring_pdf(password: str):
+def generate_global_monitoring_pdf(password: str, state_data: dict):
     """Generates a PDF report for ALL monitors in the current session"""
     buffer = BytesIO()
-    encryption = StandardEncryption(password, ownerPassword="CyberGuardAdmin", use128bit=True, canPrint=True)
     
+    # FIX: Handle encryption safely
+    try:
+        encryption = StandardEncryption(password, ownerPassword="CyberGuardAdmin", use128bit=True, canPrint=True)
+    except Exception:
+        # Fallback if encryption fails
+        encryption = None
+        
     doc = SimpleDocTemplate(buffer, pagesize=letter, rightMargin=72, leftMargin=72, topMargin=72, bottomMargin=18, encrypt=encryption)
     elements = []
     styles = getSampleStyleSheet()
@@ -133,16 +139,20 @@ def generate_global_monitoring_pdf(password: str):
     elements.append(Spacer(1, 20))
 
     # 1. Summary Section
-    total_targets = len(state.targets)
+    targets = state_data.get("targets", [])
+    current_statuses = state_data.get("current_statuses", {})
+    histories = state_data.get("histories", {})
+    
+    total_targets = len(targets)
     down_count = 0
     total_latency = 0
     active_latency_count = 0
     
     monitor_list_data = [["Target URL", "Status", "Last Latency (ms)", "Uptime (Est)"]]
     
-    for target in state.targets:
-        status = state.current_statuses.get(target, "Unknown")
-        history = state.histories.get(target, [])
+    for target in targets:
+        status = current_statuses.get(target, "Unknown")
+        history = histories.get(target, [])
         latency = history[-1] if len(history) > 0 else 0
         
         # Calculate Uptime % based on history
@@ -199,20 +209,35 @@ def generate_global_monitoring_pdf(password: str):
     return buffer
 
 @app.post("/monitoring/global-report")
-async def download_global_monitoring_report(data: GlobalReportRequest):
+async def download_global_monitoring_report(current_user: User = Depends(auth.get_current_user)):
     try:
-        pdf_buffer = generate_global_monitoring_pdf(data.password)
+        # FIX: Create a safe snapshot of data to prevent race condition crash
+        state_data = {
+            "targets": list(state.targets), # Copy list
+            "current_statuses": dict(state.current_statuses), # Copy dict
+            "histories": {k: list(v) for k, v in state.histories.items()} # Deep copy history lists
+        }
+
+        # Default password is 'cyberguard'
+        pdf_buffer = generate_global_monitoring_pdf("cyberguard", state_data)
+        
         return StreamingResponse(pdf_buffer, media_type="application/pdf", headers={
             "Content-Disposition": f"attachment; filename=global_monitoring_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf"
         })
     except Exception as e:
+        import traceback
         print(f"[ERROR] Failed to generate report: {e}")
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
 def generate_global_domain_report(user_id: int, db: Session, password: str):
     """Generates a PDF report for ALL tracked domains for a user"""
     buffer = BytesIO()
-    encryption = StandardEncryption(password, ownerPassword="CyberGuardAdmin", use128bit=True, canPrint=True)
+    try:
+        encryption = StandardEncryption(password, ownerPassword="CyberGuardAdmin", use128bit=True, canPrint=True)
+    except:
+        encryption = None
+        
     doc = SimpleDocTemplate(buffer, pagesize=A4, encrypt=encryption)
     elements = []
     styles = getSampleStyleSheet()
@@ -255,9 +280,9 @@ def generate_global_domain_report(user_id: int, db: Session, password: str):
     return buffer
 
 @app.post("/domain/global-report")
-async def download_global_domain_report(data: GlobalReportRequest, current_user: User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
+async def download_global_domain_report(current_user: User = Depends(auth.get_current_user), db: Session = Depends(get_db)):
     try:
-        pdf_buffer = generate_global_domain_report(current_user.id, db, data.password)
+        pdf_buffer = generate_global_domain_report(current_user.id, db, "cyberguard")
         return StreamingResponse(pdf_buffer, media_type="application/pdf", headers={
             "Content-Disposition": f"attachment; filename=domain_inventory_{datetime.now().strftime('%Y%m%d')}.pdf"
         })
@@ -266,8 +291,6 @@ async def download_global_domain_report(data: GlobalReportRequest, current_user:
 
 # ================= HYBRID SUBDOMAIN DISCOVERY =================
 
-# A safe list of high-value subdomains for Active Probing.
-# We limit this to ~60 to prevent firewall blocking/rate limiting.
 SAFE_SUBDOMAIN_LIST = [
     'www', 'mail', 'ftp', 'webmail', 'smtp', 'pop', 'ns1', 'ns2', 'imap',
     'admin', 'api', 'dev', 'staging', 'test', 'beta', 'portal', 'shop',
@@ -280,25 +303,17 @@ SAFE_SUBDOMAIN_LIST = [
 ]
 
 def get_passive_subdomains_sync(domain: str):
-    """
-    Synchronous function to query crt.sh (Certificate Transparency logs).
-    This is Passive Enumeration - does not touch the target server.
-    Uses standard requests library to avoid dependency issues.
-    """
     subdomains = set()
     url = f"https://crt.sh/?q=%.{domain}&output=json"
     try:
-        # Standard synchronous request
         response = requests.get(url, timeout=15)
         if response.status_code == 200:
             try:
                 data = response.json()
                 for entry in data:
                     name = entry.get('name_value', '')
-                    # Handle wildcards (*.example.com -> example.com)
                     if name.startswith('*.'):
                         name = name[2:]
-                    # Filter strictly to the target domain
                     if name.endswith(domain):
                         subdomains.add(name)
             except Exception as json_err:
@@ -318,43 +333,28 @@ async def start_monitoring(request: StartRequest, background_tasks: BackgroundTa
     domain = parsed.netloc
     scheme = parsed.scheme
 
-    # --- STEP 1: PASSIVE ENUMERATION (Discovery via CT Logs) ---
     print(f"[INFO] Starting Passive Subdomain Enumeration for {domain}...")
-    
-    # Run the synchronous passive scan in a separate thread to avoid blocking
     loop = asyncio.get_event_loop()
     passive_subs = await loop.run_in_executor(None, get_passive_subdomains_sync, domain)
-    
     print(f"[INFO] Passive Scan found {len(passive_subs)} subdomains.")
 
-    # --- STEP 2: ACTIVE PROBING (Limited Safe List) ---
-    # We only actively resolve the SAFE_SUBDOMAIN_LIST to catch hidden/internal ones
-    # and avoid triggering WAFs/Blocking by resolving thousands of names.
     print("[INFO] Starting Active Probing on safe list...")
     active_subs = []
     
     for sub in SAFE_SUBDOMAIN_LIST:
         full_domain = f"{sub}.{domain}"
         try:
-            # Run blocking socket call in thread
             await loop.run_in_executor(None, socket.gethostbyname, full_domain)
             active_subs.append(f"{scheme}://{full_domain}")
         except socket.gaierror:
-            pass # Subdomain doesn't exist
+            pass
     
     print(f"[INFO] Active Scan found {len(active_subs)} additional subdomains.")
 
-    # --- STEP 3: MERGE & DEDUPLICATE ---
     sub_urls = set()
-    
-    # Add main URL
     sub_urls.add(request.url)
-    
-    # Add Passive Results (reconstruct URLs)
     for sub in passive_subs:
         sub_urls.add(f"{scheme}://{sub}")
-        
-    # Add Active Results
     sub_urls.update(active_subs)
     
     state.targets = list(sub_urls)
@@ -367,7 +367,6 @@ async def start_monitoring(request: StartRequest, background_tasks: BackgroundTa
     state.current_statuses = {t: "Idle" for t in state.targets}
     state.http_status_codes = {t: 0 for t in state.targets}
 
-    # DB Save
     existing_monitor = db.query(Monitor).filter(
         Monitor.user_id == current_user.id,
         Monitor.target_url == request.url

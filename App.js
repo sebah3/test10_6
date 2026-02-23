@@ -336,16 +336,13 @@ const DomainTrackingComponent = ({ onBack, token }) => {
     return () => clearInterval(interval);
   }, [token, fetchDomains]);
 
-  // NEW: Global Domain Report Handler
+  // UPDATED: Removed prompt for password
   const handleGlobalDomainReport = async () => {
-    const password = prompt("Enter password to encrypt PDF:", "CyberGuard");
-    if (!password) return;
-
     try {
         const res = await fetch("http://localhost:8000/domain/global-report", {
             method: "POST",
             headers: { "Content-Type": "application/json", 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ password })
+            body: JSON.stringify({}) // Empty body, backend uses default password
         });
 
         if (!res.ok) throw new Error("Failed to generate report");
@@ -495,7 +492,7 @@ const DomainTrackingComponent = ({ onBack, token }) => {
                 <h2 style={{margin: 0}}>Domain Intel</h2>
                 <div className="up-status-badge live">Live Tracking</div>
             </div>
-            {/* NEW: Global Report Button in Sidebar Header */}
+            {/* Updated Button Logic */}
             <button onClick={handleGlobalDomainReport} className="up-btn-gray" style={{ width: "100%", fontSize: "0.75rem", padding: "6px" }}>
                 📊 Download Inventory Report
             </button>
@@ -509,6 +506,7 @@ const DomainTrackingComponent = ({ onBack, token }) => {
               value={newDomainInput}
               onChange={(e) => setNewDomainInput(e.target.value)}
               disabled={isAdding}
+              autoComplete="off"
             />
             <div style={{ display: "flex", gap: "8px" }}>
               <button
@@ -821,16 +819,13 @@ const MonitoringComponent = ({ onBack, token }) => {
     return () => clearInterval(interval);
   }, [isMonitoring, token]);
 
-  // NEW: Global Monitoring Report Handler
+  // UPDATED: Removed prompt for password
   const handleGlobalMonitoringReport = async () => {
-    const password = prompt("Enter password to encrypt PDF:", "CyberGuard");
-    if (!password) return;
-
     try {
         const res = await fetch("http://localhost:8000/monitoring/global-report", {
             method: "POST",
             headers: { "Content-Type": "application/json", 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ password })
+            body: JSON.stringify({}) // Empty body, backend uses default password
         });
 
         if (!res.ok) throw new Error("Failed to generate report");
@@ -1301,6 +1296,7 @@ const MonitoringComponent = ({ onBack, token }) => {
             onChange={(e) => setUrl(e.target.value)} 
             disabled={isMonitoring || isLoading} 
             placeholder="https://example.com"
+            autoComplete="off"
           />
         
         {!isMonitoring ? (
@@ -1331,7 +1327,7 @@ const MonitoringComponent = ({ onBack, token }) => {
           </div>
           
           <div className="up-actions">
-            {/* NEW: Global Report Button in Header */}
+            {/* Updated Report Button Logic */}
             {!selectedMonitor && activeTab === "monitoring" && data.targets.length > 0 && (
                 <button onClick={handleGlobalMonitoringReport} className="up-btn-blue" style={{marginRight: "10px"}}>
                     📊 Global Report
@@ -1346,6 +1342,7 @@ const MonitoringComponent = ({ onBack, token }) => {
                   className="up-search" 
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
+                  autoComplete="off"
                 />
                 <div style={{ position: "relative" }}>
                   <button 
@@ -1405,7 +1402,6 @@ const MonitoringComponent = ({ onBack, token }) => {
                   )
               })()}
             </div>
-            <div className="monitor-limit">Using {data.targets.length} of 50 monitors</div>
           </div>
 
           <div className="up-widget last-hours">
@@ -1653,29 +1649,61 @@ function App() {
           &larr; Back to Home
         </div>
         {message && <div className="message">{message}</div>}
-        <form onSubmit={handleSubmit} className="form">
+        <form onSubmit={handleSubmit} className="form" autoComplete="off">
           {(page === "register" || page === "login") && (
-            <input type="text" name="username" placeholder="Username" value={formData.username} onChange={handleChange} required />
+            <input 
+              type="text" 
+              name="username" 
+              placeholder="Username" 
+              value={formData.username} 
+              onChange={handleChange} 
+              required 
+              autoComplete="off" 
+            />
           )}
           {(page === "register" || page === "forgot") && (
-            <input type="email" name="email" placeholder="Email" value={formData.email} onChange={handleChange} required />
+            <input 
+              type="email" 
+              name="email" 
+              placeholder="Email" 
+              value={formData.email} 
+              onChange={handleChange} 
+              required 
+              autoComplete="off" 
+            />
           )}
           {(page === "login" || page === "register" || page === "reset") && (
             <div className="password-wrapper">
-              <input type={showPassword ? "text" : "password"} name="password" placeholder={page === "reset" ? "New Password" : "Password"} value={formData.password} onChange={handleChange} required />
+              <input 
+                type={showPassword ? "text" : "password"} 
+                name="password" 
+                placeholder={page === "reset" ? "New Password" : "Password"} 
+                value={formData.password} 
+                onChange={handleChange} 
+                required 
+                autoComplete="new-password" 
+              />
               <span className="eye-icon" onClick={() => setShowPassword(!showPassword)} role="button" tabIndex="0">{showPassword ? "🔐" : "🔓"}</span>
             </div>
           )}
           {(page === "register" || page === "reset") && (
             <div className="password-wrapper">
-              <input type={showPassword ? "text" : "password"} name="confirmPassword" placeholder="Confirm Password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
+              <input 
+                type={showPassword ? "text" : "password"} 
+                name="confirmPassword" 
+                placeholder="Confirm Password" 
+                value={confirmPassword} 
+                onChange={(e) => setConfirmPassword(e.target.value)} 
+                required 
+                autoComplete="new-password" 
+              />
               <span className="eye-icon" onClick={() => setShowPassword(!showPassword)} role="button" tabIndex="0">{showPassword ? "🔐" : "🔓"}</span>
             </div>
           )}
           {page === "reset" && (
             <>
-              <input type="text" name="username" placeholder="Username" value={formData.username} onChange={handleChange} required />
-              <input type="text" name="token" placeholder="Reset Token (Check Email)" value={formData.token} onChange={handleChange} required />
+              <input type="text" name="username" placeholder="Username" value={formData.username} onChange={handleChange} required autoComplete="off" />
+              <input type="text" name="token" placeholder="Reset Token (Check Email)" value={formData.token} onChange={handleChange} required autoComplete="off" />
             </>
           )}
           <button type="submit">{page === "login" && "Login"}{page === "register" && "Register"}{page === "forgot" && "Send Reset Email"}{page === "reset" && "Reset Password"}</button>
